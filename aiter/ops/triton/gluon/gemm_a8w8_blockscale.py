@@ -1077,6 +1077,12 @@ def gemm_a8w8_blockscale(
     # Check constraints.
     assert x.shape[1] == w.shape[1], "Incompatible dimensions!!!"
 
+    # Pad x_scale rows to the next multiple of 128 so that unmasked
+    # tile-sized scale loads in the kernel never read past the allocation.
+    remainder = M % 128
+    if remainder != 0:
+        x_scale = torch.nn.functional.pad(x_scale, (0, 0, 0, 128 - remainder))
+
     # Transpose w and w_scale
     w = w.T
     w_scale = w_scale.T
