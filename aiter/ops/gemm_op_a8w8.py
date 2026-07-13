@@ -707,6 +707,24 @@ def gemm_a8w8_blockscale_fake(
     return Y
 
 
+def _pad_x_scale(x_scale: Tensor, m: int, pad_to: int = 128) -> Tensor:
+    """Pad x_scale rows to a multiple of pad_to.
+
+    CK and Gluon GEMM kernels read x_scale in tile-sized blocks (up to 128
+    rows) without masking the M dimension.  When M is not a multiple of the
+    tile size the unmasked loads read past the allocation, which can fault when
+    the overrun crosses into an unmapped GPU page.  Padding the scale tensor
+    ensures those loads always hit valid memory.  The extra scale values are
+    meaningless — the corresponding A-matrix rows are masked to zero by the
+    kernel, so they never affect the result.
+    """
+    remainder = m % pad_to
+    if remainder == 0:
+        return x_scale
+    pad_rows = pad_to - remainder
+    return torch.nn.functional.pad(x_scale, (0, 0, 0, pad_rows))
+
+
 @torch_compile_guard(gen_fake=gemm_a8w8_blockscale_fake)
 def gemm_a8w8_blockscale(
     XQ: Tensor,
@@ -723,6 +741,7 @@ def gemm_a8w8_blockscale(
     m = XQ.shape[0]
     n = WQ.shape[0]
     k = XQ.shape[1]
+    x_scale = _pad_x_scale(x_scale, m)
     Y = torch.empty(m, n, dtype=dtype, device=XQ.device)
     if isBpreshuffled:
         if get_gfx() in ["gfx950"] and m >= 16 and k >= 512 and dtype == dtypes.bf16:
